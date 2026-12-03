@@ -1,0 +1,71 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedGoogle() {
+      return request.auth != null && request.auth.token.email_verified == true
+        && request.auth.token.firebase.sign_in_provider == 'google.com';
+    }
+    function member(g) { return signedGoogle() && request.auth.token.email.lower() in g.members; }
+    match /personalAccounts/{uid} {
+      allow get, create, update: if signedGoogle() && request.auth.uid == uid;
+    }
+    match /expenseGroups/{groupId} {
+      allow read: if member(resource.data);
+      allow create: if member(request.resource.data)
+        && request.resource.data.owner == request.auth.uid
+        && request.resource.data.kind in ['single','group']
+        && request.resource.data.name is string && request.resource.data.name.size() > 0
+        && request.resource.data.members == [request.auth.token.email.lower()]
+        && request.resource.data.inviteToken is string && request.resource.data.inviteToken.size() == 36;
+      function acceptsInvite() {
+        let before = resource.data;
+        let after = request.resource.data;
+        let who = request.auth.token.email.lower();
+        return signedGoogle() && !(who in before.members)
+          && after.diff(before).affectedKeys().hasOnly(['members','activity','joinProof'])
+          && after.joinProof.uid == request.auth.uid
+          && after.joinProof.token == before.inviteToken
+          && after.members == before.members.concat([who])
+          && after.members.size() <= 30
+          && (before.kind == 'group' || after.members.size() == 2);
+      }
+      allow update: if acceptsInvite();
+      allow update: if member(resource.data) && (
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['activity'])
+        || (resource.data.owner == request.auth.uid
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['inviteToken'])
+          && request.resource.data.inviteToken is string && request.resource.data.inviteToken.size() == 36));
+      match /expenses/{expenseId} {
+        function groupPath() { return /databases/$(database)/documents/expenseGroups/$(groupId); }
+        allow read: if member(get(groupPath()).data);
+        allow create: if member(getAfter(groupPath()).data)
+          && (getAfter(groupPath()).data.kind == 'group' || !exists(groupPath()))
+          && request.resource.data.author == request.auth.uid
+          && request.resource.data.cents is int && request.resource.data.cents > 0
+          && request.resource.data.title is string && request.resource.data.date is string
+          && request.resource.data.settled == false
+          && request.resource.data.participants == getAfter(groupPath()).data.members
+          && request.resource.data.payer in request.resource.data.participants;
+        allow update: if member(get(groupPath()).data)
+          && resource.data.payer == request.auth.token.email.lower()
+          && !resource.data.settled
+          && (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['settled']) && !resource.data.get('openSplit',false)
+            || resource.data.get('openSplit',false) && get(groupPath()).data.members.size() > 1
+              && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['settled','participants'])
+              && request.resource.data.participants == get(groupPath()).data.members)
+          && request.resource.data.settled == true;
+      }
+    }
+    match /amichasInvites/{id} {
+      function google() {
+        return request.auth != null && request.auth.token.firebase.sign_in_provider == 'google.com' && request.auth.token.email_verified == true;
+      }
+      function owner() { return google() && resource.data.owner == request.auth.uid; }
+      allow get: if owner() || (google() && resource.data.email == request.auth.token.email.lower());
+      allow create: if google() && request.resource.data.owner == request.auth.uid;
+      allow update: if owner() && request.resource.data.owner == resource.data.owner && request.resource.data.email == resource.data.email;
+      allow delete: if owner();
+    }
+  }
+}
+

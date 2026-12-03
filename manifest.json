@@ -1,0 +1,21 @@
+{
+  "name": "Equilibra — Finanzas del Hogar",
+  "short_name": "Equilibra",
+  "description": "Gestión de gastos familiares y en pareja: división flexible, saldos, presupuestos, recurrentes, análisis y exportación.",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#F2F1FA",
+  "theme_color": "#121316",
+  "lang": "es",
+  "categories": ["finance", "productivity", "lifestyle"],
+  "icons": [
+    {
+      "src": "./assets/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
