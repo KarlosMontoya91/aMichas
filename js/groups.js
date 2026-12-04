@@ -415,8 +415,8 @@ async function session(user) {
   renderProfile();setStatus('');onListChanged();invitation();
   if (!user) return;
   const uid=user.uid;
-  stopGroups=sdk.onSnapshot(sdk.query(sdk.collection(sdk.db,'expenseGroups'),sdk.where('members','array-contains',email())),snap=>{
-    if(account?.uid!==uid)return;
+  stopGroups=sdk.onSnapshot(sdk.query(sdk.collection(sdk.db,'expenseGroups'),sdk.where('members','array-contains',email())),{includeMetadataChanges:true},snap=>{
+    if(account?.uid!==uid || snap.metadata.hasPendingWrites)return;
     groups=snap.docs.map(d=>({...d.data(),id:d.id})); ready=true; onListChanged();if(!snap.metadata.hasPendingWrites)publishNames();
     const showing=$('group-body')?.dataset.group; if(showing && $('app-modal').classList.contains('is-open')) detail(showing);
     const url=new URL(location.href), id=url.searchParams.get('grupo');
@@ -614,7 +614,14 @@ function form(formNode, existing, presetId) {
       const batch=sdk.writeBatch(sdk.db);
       if(create)batch.set(group,g);else batch.update(group,{activity:crypto.randomUUID()});
       batch.set(doc,{type:kind,method:x.method,category:x.category,note:x.note,title:x.title,date:x.date,cents,payer:payer.value,participants:g.members,openSplit:!weights || g.members.length===1,...(weights?{weights}:{}),settled:false,author:account.uid});
-      await batch.commit();
+      try {
+        await batch.commit();
+      } catch (error) {
+        if (error.code !== 'permission-denied') throw error;
+        throw Error(relative
+          ? 'Firebase rechazó el registro con este contacto. Revisa las reglas publicadas para gastos entre integrantes de un grupo. Se conservó tu captura.'
+          : 'Firebase rechazó el registro en este espacio. Revisa tu acceso y las reglas publicadas.');
+      }
       if(x.receipt)try{localStorage.setItem('amichas.receipt.'+account.uid+'.'+doc.id,x.receipt);}catch{toast('Gasto guardado. No hay espacio local para el comprobante.');}
       if(create && !groups.some(item=>item.id===group.id)) groups.push({...g,id:group.id});
       toast('Gasto compartido guardado');return group.id;
