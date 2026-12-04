@@ -10,12 +10,20 @@ service cloud.firestore {
       allow get, create, update: if signedGoogle() && request.auth.uid == uid;
     }
     match /expenseGroups/{groupId} {
+      function sharedContact(data) {
+        let source = get(/databases/$(database)/documents/expenseGroups/$(data.sourceGroup)).data;
+        return data.kind == 'single' && source.kind == 'group'
+          && data.members.size() == 2 && data.members.toSet().size() == 2
+          && data.members[0] == request.auth.token.email.lower()
+          && source.members.hasAll(data.members);
+      }
       allow read: if member(resource.data);
       allow create: if member(request.resource.data)
         && request.resource.data.owner == request.auth.uid
         && request.resource.data.kind in ['single','group']
         && request.resource.data.name is string && request.resource.data.name.size() > 0
-        && request.resource.data.members == [request.auth.token.email.lower()]
+        && (request.resource.data.members == [request.auth.token.email.lower()]
+          || sharedContact(request.resource.data))
         && request.resource.data.inviteToken is string && request.resource.data.inviteToken.size() == 36;
       function acceptsInvite() {
         let before = resource.data;

@@ -2571,3 +2571,17 @@ input[type="checkbox"]:focus-visible {
 .invite-actions .btn{border-radius:24px;padding:.65rem 1rem;text-decoration:none}
 .invite-actions button{background:#5451b2;color:white}.invite-actions .share-wa{background:#116b43;color:white}
 .invite-actions small{flex-basis:100%}.expense-tile{display:grid;gap:.4rem;padding:1rem;margin:.65rem 0;border-left:4px solid #7771df}.expense-tile p{margin:0}.expense-tile strong{font-size:1.1rem}.profile-preview{width:72px;height:72px;object-fit:cover;border-radius:50%}
+
+.group-overview-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,200px),1fr));gap:.65rem}
+.group-overview{min-width:0;display:grid;gap:.4rem;text-align:left;background:var(--bg-surface);color:var(--text-primary);border:1px solid var(--border-ink);border-radius:14px;padding:.8rem;cursor:pointer;overflow-wrap:anywhere}
+.group-overview span{display:flex;justify-content:space-between;gap:.5rem}
+#group-destination{display:grid;gap:.65rem}#group-destination[hidden],#group-destination [hidden],.form-group[hidden]{display:none!important}
+.weight-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:center;gap:1rem}.weight-row input{width:100%;min-width:0}.invalid-split{color:var(--danger,#b42318);font-weight:700}
+@media(max-width:767px){
+.topbar-inner{display:grid;grid-template-columns:minmax(0,1fr) auto auto auto;gap:.45rem;align-items:center}
+.topbar-actions{display:contents}.topbar-left{grid-row:1;grid-column:1}.mobile-profile{grid-row:1;grid-column:2}.topbar-actions [data-action="share-expenses"]{grid-row:1;grid-column:3}.topbar-actions [data-action="toggle-theme"]{grid-row:1;grid-column:4}
+.month-switcher{grid-row:2;grid-column:1/-1;justify-content:space-between}.month-label{flex:1}
+.main-area,.content,.card,.two-col-grid>* , .dashboard-grid>* , .form-row>* , .settings-list,.cselect-wrap,.form-group{min-width:0}.two-col-grid,.dashboard-grid{grid-template-columns:minmax(0,1fr)}
+.form-row{flex-wrap:wrap}.settings-list .form-row{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,155px),1fr))}
+.card-header,.hero-top{flex-wrap:wrap}.stat-badge-body{min-width:0}.stat-badge-label{white-space:normal}.hero-kpis{gap:.4rem}
+}

@@ -206,6 +206,11 @@
       const fmt = (v, opt) => Equilibra.Store.formatMoney(v, opt);
       const maps = makeMaps(state);
 
+      const groupCards=(window.Groups?.monthlyGroups(ym) || []).map(group=>{
+        const money=new Intl.NumberFormat('es-MX',{style:'currency',currency:group.currency});
+        return `<button type="button" class="group-overview" data-action="view-group" data-id="${escapeHTML(group.id)}"><strong>${escapeHTML(group.name)}</strong><span>Total del grupo <b>${escapeHTML(money.format(group.total/100))}</b></span><span>Tu parte <b>${escapeHTML(money.format(group.share/100))}</b></span></button>`;
+      }).join('');
+      const sharedMonth=summary.monthTxs.reduce((sum,tx)=>sum+(tx.groupId?tx.amount:0),0);
       // Settlement hero rows
       let settlementHTML = '';
       if (summary.balances.isSettled) {
@@ -312,8 +317,8 @@
             <div class="stat-badge is-mint">
               <span class="stat-badge-icon">🏦</span>
               <div class="stat-badge-body">
-                <div class="stat-badge-value num">${escapeHTML(fmt(summary.savings, { compact: true, showPlus: true }))}</div>
-                <div class="stat-badge-label">Ahorro</div>
+                <div class="stat-badge-value num">${escapeHTML(fmt(sharedMonth, { compact: true }))}</div>
+                <div class="stat-badge-label">Mi parte compartida</div>
               </div>
             </div>
             <div class="stat-badge is-volt">
@@ -327,6 +332,7 @@
         </div>
 
         <div class="dashboard-grid">
+          <section class="card"><div class="card-header"><h2 class="card-title">Mis grupos</h2><button class="btn btn-secondary btn-sm" data-action="share-expenses">Administrar</button></div><div class="group-overview-grid">${groupCards || '<p>Todavía no tienes grupos.</p>'}</div></section>
           <div class="card hero-card">
             <div class="hero-top">
               <span class="hero-badge">⚖️ Balance del hogar</span>
@@ -348,8 +354,8 @@
                 <span class="hero-kpi-value num">${escapeHTML(fmt(summary.income))}</span>
               </div>
               <div class="hero-kpi">
-                <span class="hero-kpi-label">Ahorro neto</span>
-                <span class="hero-kpi-value num">${escapeHTML(fmt(summary.savings, { showPlus: true }))}</span>
+                <span class="hero-kpi-label">Gastos personales</span>
+                <span class="hero-kpi-value num">${escapeHTML(fmt(summary.expense-sharedMonth))}</span>
               </div>
             </div>
           </div>
