@@ -1,9 +1,14 @@
-const CACHE_NAME = 'equilibra-v12';
+const CACHE_NAME = 'equilibra-v13';
 const ASSETS = [
   './',
   './index.html',
   './manifest.json',
-  './assets/icon.svg',
+  './assets/amichas/isotipo.svg',
+  './assets/amichas/favicon.svg',
+  './assets/amichas/favicon.ico',
+  './assets/amichas/apple-touch-icon.png',
+  './assets/amichas/icon-192.png',
+  './assets/amichas/icon-512.png',
   './css/styles.css',
   './js/store.js',
   './js/calculations.js',

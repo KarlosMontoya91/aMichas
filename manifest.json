@@ -1,6 +1,6 @@
 {
-  "name": "Equilibra — Finanzas del Hogar",
-  "short_name": "Equilibra",
+  "name": "aMichas — Finanzas del Hogar",
+  "short_name": "aMichas",
   "description": "Gestión de gastos familiares y en pareja: división flexible, saldos, presupuestos, recurrentes, análisis y exportación.",
   "start_url": "./index.html",
   "scope": "./",
@@ -11,11 +11,7 @@
   "lang": "es",
   "categories": ["finance", "productivity", "lifestyle"],
   "icons": [
-    {
-      "src": "./assets/icon.svg",
-      "sizes": "any",
-      "type": "image/svg+xml",
-      "purpose": "any maskable"
-    }
+    { "src": "./assets/amichas/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "./assets/amichas/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" }
   ]
 }
