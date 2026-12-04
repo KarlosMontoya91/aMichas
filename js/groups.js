@@ -195,9 +195,9 @@ function syncLedgers(){
     ledgers.set(g.id,entry);
     entry.stop=sdk.onSnapshot(sdk.collection(groupRef(g.id),'expenses'),snap=>{
       if(ledgers.get(g.id)!==entry)return;
-      entry.rows=snap.docs.map(d=>({...d.data(),id:d.id}));
+      entry.loaded=true;entry.rows=snap.docs.map(d=>({...d.data(),id:d.id}));
       document.dispatchEvent(new Event('shared-ledger-change'));
-    },err=>setStatus('Sincronización pendiente: '+err.message));
+    },err=>{entry.error=err.message;setStatus('Sincronización pendiente: '+err.message);document.dispatchEvent(new Event('shared-ledger-change'));});
   }
   document.dispatchEvent(new Event('shared-ledger-change'));
 }
@@ -215,9 +215,17 @@ function allocation(tx, group) {
 }
 function monthlyGroups(ym) {
   return showGroups().filter(g=>g.kind==='group').map(g=>{
-    const rows=(ledgers.get(g.id)?.rows || []).filter(tx=>tx.date.startsWith(ym));
-    return {id:g.id,name:g.name,currency:g.currency,total:rows.reduce((s,x)=>s+x.cents,0),
-      share:rows.reduce((s,x)=>s+allocation(x,g).share,0)};
+    const entry=ledgers.get(g.id);
+    const summary={id:g.id,name:g.name,currency:g.currency,loaded:!!entry?.loaded,error:entry?.error,
+      total:0,share:0,monthTotal:0,monthShare:0,count:0,monthCount:0};
+    for(const tx of entry?.rows || []){
+      const {share}=allocation(tx,g);
+      summary.total+=tx.cents;summary.share+=share;summary.count++;
+      if(tx.date.slice(0,7)===ym){
+        summary.monthTotal+=tx.cents;summary.monthShare+=share;summary.monthCount++;
+      }
+    }
+    return summary;
   });
 }
 function splitEditor(root, labels) {
@@ -349,30 +357,38 @@ function detail(id) {
     const options=el('div','','invite-actions');inviteBox(options,g);body.append(options);
   }
   body.append(button(g.kind==='group'?'Agregar gasto al grupo':'Agregar gasto con esta persona',()=>{
-    Equilibra.UI.openTransactionModal();const select=$('expense-dest');const scope=$('expense-scope');scope.value=g.kind==='single'?'person':'group';scope.dispatchEvent(new Event('change'));select.value=id;select.dispatchEvent(new Event('change'));
+    Equilibra.UI.openTransactionModal({defaultDate:Equilibra.newMovementDate()});const select=$('expense-dest');const scope=$('expense-scope');scope.value=g.kind==='single'?'person':'group';scope.dispatchEvent(new Event('change'));select.value=id;select.dispatchEvent(new Event('change'));
   }));
   const ledger=el('section');body.append(ledger);
-  stopExpenses=sdk.onSnapshot(sdk.collection(groupRef(id),'expenses'),snap=>{
+  syncLedgers();
+  function renderHistory(){
     ledger.replaceChildren();
-    if(snap.empty)ledger.append(el('p','Todavía no hay gastos.'));
-    for(const d of snap.docs.sort((a,b)=>b.data().date.localeCompare(a.data().date))) {
-      const x=d.data(), box=el('article','','card');
+    const entry=ledgers.get(id);
+    if(entry?.error){ledger.append(el('p','No se pudo actualizar el historial.'));return;}
+    if(!entry?.loaded){ledger.append(el('p','Cargando gastos…'));return;}
+    ledger.append(el('h3','Historial completo · '+entry.rows.length));
+    if(!entry.rows.length)ledger.append(el('p','Todavía no hay gastos.'));
+    for(const x of [...entry.rows].sort((a,b)=>b.date.localeCompare(a.date))) {
+      const box=el('article','','card');
       const money=c=>new Intl.NumberFormat('es-MX',{style:'currency',currency:g.currency}).format(c/100);
       box.classList.add('expense-tile');
       const participants=x.openSplit && !x.settled ? g.members : x.participants;
       const {count:n,share,percent}=allocation(x,g);
       box.append(el('strong',x.title),el('p',x.date+' · '+money(x.cents)+' · Pagó '+memberName(g,x.payer)),el('p',n===1 && x.openSplit && !x.settled ? 'División pendiente de aceptación' : 'Tu parte ('+Number(percent.toFixed(2))+'%): '+money(share)+' · '+(x.settled?'Liquidado':'Pendiente')));
-      const receipt = localStorage.getItem('amichas.receipt.'+account.uid+'.'+d.id);
+      const receipt = localStorage.getItem('amichas.receipt.'+account.uid+'.'+x.id);
       if(receipt?.startsWith('data:image/jpeg;base64,')) box.append(button('Ver comprobante',()=>{
         const img=el('img');img.src=receipt;img.alt='Comprobante del gasto';img.style.maxWidth='100%';box.append(img);
       }));
       if(!x.settled && n>1 && x.payer===email())box.append(button('Marcar como liquidado',async()=>{
         if(!confirm('¿Confirmas que recibiste todos los pagos de este gasto?'))return;
-        const batch=sdk.writeBatch(sdk.db);batch.update(d.ref,x.openSplit ? {settled:true,participants:g.members} : {settled:true});batch.update(groupRef(id),{activity:crypto.randomUUID()});await batch.commit();
+        const batch=sdk.writeBatch(sdk.db);batch.update(sdk.doc(groupRef(id),'expenses',x.id),x.openSplit ? {settled:true,participants:g.members} : {settled:true});batch.update(groupRef(id),{activity:crypto.randomUUID()});await batch.commit();
       }));
       ledger.append(box);
     }
-  },e=>toast(e.message));
+  }
+  renderHistory();
+  document.addEventListener('shared-ledger-change',renderHistory);
+  stopExpenses=()=>document.removeEventListener('shared-ledger-change',renderHistory);
 }
 function form(formNode, existing) {
   if(existing)return;

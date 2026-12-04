@@ -9,6 +9,13 @@
     deferredInstallPrompt: null
   };
 
+  Equilibra.newMovementDate = () => {
+    const now = new Date();
+    return appCtx.currentYM === Equilibra.Store.getYearMonth(now)
+      ? Equilibra.Store.toISODate(now)
+      : Equilibra.Store.safeDateInMonth(appCtx.currentYM, 1);
+  };
+
   const SIDEBAR_STORAGE_KEY = 'equilibra_sidebar_collapsed';
 
   function closeTabletDrawer() {
@@ -88,10 +95,7 @@
       }
 
       case 'open-new-tx': {
-        const todayYM = Equilibra.Store.getYearMonth(new Date());
-        const defaultDate = appCtx.currentYM === todayYM
-          ? Equilibra.Store.toISODate(new Date())
-          : Equilibra.Store.safeDateInMonth(appCtx.currentYM, 1);
+        const defaultDate = Equilibra.newMovementDate();
         Equilibra.UI.openTransactionModal({
           presetType: target.dataset.presetType || 'expense',
           defaultDate

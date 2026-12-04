@@ -208,7 +208,11 @@
 
       const groupCards=(window.Groups?.monthlyGroups(ym) || []).map(group=>{
         const money=new Intl.NumberFormat('es-MX',{style:'currency',currency:group.currency});
-        return `<button type="button" class="group-overview" data-action="view-group" data-id="${escapeHTML(group.id)}"><strong>${escapeHTML(group.name)}</strong><span>Total del grupo <b>${escapeHTML(money.format(group.total/100))}</b></span><span>Tu parte <b>${escapeHTML(money.format(group.share/100))}</b></span></button>`;
+        const amounts=(total,share)=>`<span>Total <b>${escapeHTML(money.format(total/100))}</b></span><span>Tu parte <b>${escapeHTML(money.format(share/100))}</b></span>`;
+        const figures=group.error?'Sincronización pendiente':!group.loaded?'Cargando gastos…':
+          `<small>Acumulado · ${group.count} movimientos</small>${amounts(group.total,group.share)}
+          <small>${escapeHTML(formatMonthLabel(ym))} · ${group.monthCount} movimientos</small>${amounts(group.monthTotal,group.monthShare)}`;
+        return `<button type="button" class="group-overview" data-action="view-group" data-id="${escapeHTML(group.id)}"><strong>${escapeHTML(group.name)}</strong>${figures}</button>`;
       }).join('');
       const sharedMonth=summary.monthTxs.reduce((sum,tx)=>sum+(tx.groupId?tx.amount:0),0);
       // Settlement hero rows
@@ -311,14 +315,14 @@
               <span class="stat-badge-icon">💸</span>
               <div class="stat-badge-body">
                 <div class="stat-badge-value num">${escapeHTML(fmt(summary.expense, { compact: true }))}</div>
-                <div class="stat-badge-label">Gastos</div>
+                <div class="stat-badge-label">Gastos del mes</div>
               </div>
             </div>
             <div class="stat-badge is-mint">
               <span class="stat-badge-icon">🏦</span>
               <div class="stat-badge-body">
                 <div class="stat-badge-value num">${escapeHTML(fmt(sharedMonth, { compact: true }))}</div>
-                <div class="stat-badge-label">Mi parte compartida</div>
+                <div class="stat-badge-label">Mi parte del mes en compartidos</div>
               </div>
             </div>
             <div class="stat-badge is-volt">
