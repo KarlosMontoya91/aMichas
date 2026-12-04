@@ -190,7 +190,8 @@ function syncLedgers(){
   const visible=showGroups(), ids=new Set(visible.map(g=>g.id));
   for(const [id,entry] of ledgers) if(!ids.has(id)){entry.stop();ledgers.delete(id);}
   for(const g of visible){
-    if(ledgers.has(g.id))continue;
+    if(ledgers.has(g.id) && !ledgers.get(g.id).error)continue;
+    ledgers.get(g.id)?.stop();
     const entry={rows:[],stop:()=>{}};
     ledgers.set(g.id,entry);
     entry.stop=sdk.onSnapshot(sdk.collection(groupRef(g.id),'expenses'),snap=>{
@@ -201,7 +202,7 @@ function syncLedgers(){
   }
   document.dispatchEvent(new Event('shared-ledger-change'));
 }
-function allocation(tx, group) {
+function allocation(tx, group, who=email()) {
   const members = tx.openSplit && !tx.settled ? group.members : tx.participants;
   const weights = tx.weights || members.map(() => 1);
   const total = weights.reduce((sum, weight) => sum + weight, 0);
@@ -210,8 +211,128 @@ function allocation(tx, group) {
     .sort((a,b) => b.remainder - a.remainder || a.index - b.index);
   const missing = tx.cents - parts.reduce((sum,value) => sum+value,0);
   for(const item of order.slice(0,missing)) parts[item.index]++;
-  const index=members.indexOf(email());
+  const index=members.indexOf(who);
   return {count:Math.min(weights.length,members.length),share:parts[index] || 0,percent:weights[index] == null ? 0 : weights[index]*100/total};
+}
+function defaultSplit(g,ym) {
+  const saved=g?.monthlySplits?.[ym];
+  if(!Array.isArray(saved?.members) || !Array.isArray(saved.weights) || saved.weights.some(v=>!Number.isInteger(v)||v<0||v>100) || saved.weights.reduce((a,b)=>a+b,0)!==100 || saved.members.join('|')!==g.members.join('|'))return null;
+  return saved.weights;
+}
+function splitSettings(g,ym) {
+  const body=modal('Integrantes y división');
+  body.append(el('h3',spaceName(g)));
+  for(const [i,address] of g.members.entries())body.append(el('p',memberName(g,address)+' · '+(i===0?'Propietario':'Integrante')));
+  const month=input(body,'Mes','month');month.value=ym;
+  const editor=el('section');body.append(editor);
+  let read;
+  function load(){
+    editor.replaceChildren();
+    const labels=g.members.map(m=>memberName(g,m));if(labels.length===1)labels.push('Persona invitada');
+    read=splitEditor(editor,labels,defaultSplit(g,month.value));
+  }
+  month.onchange=load;load();
+  const prefer=el('input');prefer.type='checkbox';prefer.checked=store.getState().settings.defaultSpace===g.id;
+  field(body,'Preseleccionar este espacio para nuevos movimientos',prefer);
+  prefer.onchange=()=>store.updateSettings({defaultSpace:prefer.checked?g.id:''});
+  body.append(button('Guardar división del mes',async()=>{
+    if(!/^\d{4}-\d{2}$/.test(month.value))throw Error('Selecciona el mes.');
+    await sdk.updateDoc(groupRef(g.id),new sdk.FieldPath('monthlySplits',month.value),{members:g.members,weights:read()});
+    toast('División guardada para los nuevos movimientos de ese mes');detail(g.id);
+  }));
+}
+function payerName(g,who){return who==='joint'?'Compartido':memberName(g,who);}
+function paymentChoices(g,selected,kind){
+  const pick=el('select','','select');
+  for(const who of g.members)pick.add(new Option(memberName(g,who),who));
+  if(kind!=='income')pick.add(new Option('Compartido según la división','joint'));
+  pick.value=selected;return pick;
+}
+function editShared(g,x) {
+  const body=modal('Editar movimiento');
+  const title=input(body,'Concepto');title.value=x.title;
+  const amount=input(body,'Monto','number');amount.step='0.01';amount.value=x.cents/100;
+  const date=input(body,'Fecha','date');date.value=x.date;
+  const type=el('select','','select');type.add(new Option('Gasto','expense'));type.add(new Option('Ingreso','income'));type.value=x.type||'expense';field(body,'Tipo',type);
+  const participants=x.openSplit?g.members:x.participants;
+  const pay=paymentChoices({...g,members:participants},x.payer,'expense');field(body,'Pagó o recibió',pay);
+  const method=input(body,'Método de pago');method.value=x.method||'';
+  const category=input(body,'Categoría');category.value=x.category||'';
+  const note=input(body,'Nota');note.value=x.note||'';
+  const labels=participants.map(m=>memberName(g,m));if(labels.length===1)labels.push('Persona invitada');
+  const read=splitEditor(body,labels,x.weights);
+  const receipt=input(body,'Cambiar comprobante en este dispositivo','file');receipt.accept='image/*';
+  const removeReceipt=input(body,'Quitar comprobante local','checkbox');
+  const receiptKey='amichas.receipt.'+account.uid+'.'+x.id;
+  removeReceipt.parentNode.hidden=!localStorage.getItem(receiptKey);
+  const ref=sdk.doc(groupRef(g.id),'expenses',x.id);
+  async function change(patch){
+    await sdk.runTransaction(sdk.db,async t=>{
+      const snapshot=await t.get(ref),current=snapshot.data();
+      if(!current || (current.version||0)!==(x.version||0) || current.settled!==x.settled)throw Error('El movimiento cambió. Vuelve a abrirlo.');
+      if(patch)t.update(ref,{...patch,version:(x.version||0)+1});else t.delete(ref);
+      t.update(groupRef(g.id),{activity:crypto.randomUUID()});
+    });detail(g.id);
+  }
+  body.append(button('Guardar cambios',async()=>{
+    const cents=Math.round(Number(amount.value)*100);
+    if(!title.value.trim()||!date.value||!Number.isSafeInteger(cents*100)||cents<=0)throw Error('Revisa el concepto, la fecha y el monto.');
+    if(type.value==='income'&&pay.value==='joint')throw Error('Elige quién recibió el ingreso.');
+    const weights=read();let image;
+    if(receipt.files[0]){
+      const bitmap=await createImageBitmap(receipt.files[0]);const ratio=Math.min(1,820/Math.max(bitmap.width,bitmap.height));
+      const canvas=document.createElement('canvas');canvas.width=Math.max(1,Math.round(bitmap.width*ratio));canvas.height=Math.max(1,Math.round(bitmap.height*ratio));
+      canvas.getContext('2d').drawImage(bitmap,0,0,canvas.width,canvas.height);bitmap.close();image=canvas.toDataURL('image/jpeg',0.72);
+    }
+    await change({title:title.value.trim(),date:date.value,cents,type:type.value,payer:pay.value,method:method.value,category:category.value,note:note.value,participants,weights,openSplit:!x.settled&&(!weights||participants.length===1)});
+    if(image)localStorage.setItem(receiptKey,image);else if(removeReceipt.checked)localStorage.removeItem(receiptKey);detail(g.id);
+  }),button('Eliminar movimiento',async()=>{if(confirm('¿Eliminar este movimiento para todos los integrantes?'))await change(null);}));
+}
+let reportMode='mine',reportSpace='';
+function monthReport(root,ym) {
+  if(!root || !account || !showGroups().length)return;
+  const select=el('select','','select');
+  for(const g of showGroups())select.add(new Option(spaceName(g),g.id));
+  if([...select.options].some(o=>o.value===reportSpace))select.value=reportSpace;
+  reportSpace=select.value;const g=groups.find(g=>g.id===reportSpace);
+  root.className='card';root.append(el('h2','Resumen compartido del mes','card-title'));field(root,'Persona o grupo',select);
+  const mode=el('select','','select');mode.add(new Option('Mi gasto del mes','mine'));mode.add(new Option('Quién pagó cuánto','paid'));mode.value=reportMode;field(root,'Vista',mode);
+  function redraw(){reportSpace=select.value;reportMode=mode.value;root.replaceChildren();monthReport(root,ym);}
+  select.onchange=mode.onchange=redraw;
+  if(!ledgers.get(g.id)?.loaded || ledgers.get(g.id)?.error){root.append(el('p',ledgers.get(g.id)?.error?'Sincronización pendiente':'Cargando movimientos…'));return;}
+  const money=c=>new Intl.NumberFormat('es-MX',{style:'currency',currency:g.currency}).format(c/100);
+  const rows=(ledgers.get(g.id)?.rows||[]).filter(x=>x.date.startsWith(ym)).sort((a,b)=>b.date.localeCompare(a.date));
+  const stats=g.members.map(who=>{
+    let paid=0,part=0,net=0,income=0;
+    for(const tx of rows){
+      const own=allocation(tx,g,who).share;
+      if(tx.type==='income'){const received=tx.payer===who?tx.cents:0;income+=received;if(!tx.settled)net+=own-received;continue;}
+      const contribution=tx.payer==='joint'?own:tx.payer===who?tx.cents:0;
+      paid+=contribution;part+=own;if(!tx.settled)net+=contribution-own;
+    }
+    return {who,paid,part,net,income};
+  });
+  const total=stats.reduce((n,m)=>n+m.paid,0), me=stats.find(m=>m.who===email());
+  const colors=['#7654ce','#397bb9','#128564','#b85d24','#a04a83'];
+  let start=0;const stops=stats.map((m,i)=>{const from=start;start+=total?180*m.paid/total:0;return colors[i%colors.length]+' '+from+'deg '+start+'deg';});
+  if(reportMode==='mine' && total){
+    const angle=180*(me?.part||0)/total;
+    stops.splice(0,stops.length,colors[0]+' 0deg '+angle+'deg','#c6c3d6 '+angle+'deg 180deg');
+  }
+  const graph=el('div','','month-arc');graph.setAttribute('aria-hidden','true');graph.style.setProperty('--arc',total?'conic-gradient(from 270deg,'+stops.join(',')+',transparent 180deg)':'#b7b5c4');root.append(graph);
+  root.append(el('strong',reportMode==='mine'?'Mi parte: '+money(me?.part||0):'Pagado en total: '+money(total)));
+  for(const m of stats){
+    const legend=el('div','','report-legend');legend.style.setProperty('--member-color',colors[stats.indexOf(m)%colors.length]);root.append(legend);
+    legend.append(el('p',memberName(g,m.who)+' · '+(total?(100*m.paid/total).toFixed(1):0)+'% pagado · '+money(m.paid)+' · Ingresos '+money(m.income)));
+  }
+  if(me)root.append(el('strong',me.net>0?'Por cobrar: '+money(me.net):me.net<0?'Por pagar: '+money(-me.net):'Saldo pendiente: '+money(0)));
+  if(stats.length===2 && me?.net){
+    const other=stats.find(m=>m.who!==email());
+    root.append(el('p',me.net>0?memberName(g,other.who)+' debe a '+myName():myName()+' debe a '+memberName(g,other.who)));
+  }
+  const history=el('details');history.append(el('summary','Movimientos de este mes'));
+  for(const tx of rows)history.append(el('p',tx.date+' · '+tx.title+' · '+payerName(g,tx.payer)+' · '+money(tx.cents)));
+  root.append(history);
 }
 function monthlyGroups(ym) {
   return showGroups().filter(g=>g.kind==='group').map(g=>{
@@ -219,6 +340,7 @@ function monthlyGroups(ym) {
     const summary={id:g.id,name:g.name,currency:g.currency,loaded:!!entry?.loaded,error:entry?.error,
       total:0,share:0,monthTotal:0,monthShare:0,count:0,monthCount:0};
     for(const tx of entry?.rows || []){
+      if(tx.type==='income')continue;
       const {share}=allocation(tx,g);
       summary.total+=tx.cents;summary.share+=share;summary.count++;
       if(tx.date.slice(0,7)===ym){
@@ -228,7 +350,7 @@ function monthlyGroups(ym) {
     return summary;
   });
 }
-function splitEditor(root, labels) {
+function splitEditor(root, labels, initial) {
   const mode=el('select','','select');mode.add(new Option('Partes iguales','equal'));mode.add(new Option('Por porcentaje','custom'));
   field(root,'División del gasto',mode);
   const controls=el('div','','split-weights'),status=el('small');
@@ -257,6 +379,7 @@ function splitEditor(root, labels) {
     number.oninput=()=>change(number.value);slider.oninput=()=>change(slider.value);
   });
   function refresh(){controls.hidden=status.hidden=mode.value==='equal';inputs.forEach(n=>n.disabled=controls.hidden);validate();}
+  if(initial?.length===labels.length){mode.value='custom';initial.forEach((n,i)=>inputs[i].value=sliders[i].value=n);}
   mode.onchange=refresh;refresh();
   return ()=>{if(mode.value==='equal')return null;if(!validate())throw Error('El reparto debe sumar 100%.');return values();};
 }
@@ -271,9 +394,9 @@ function withSharedExpenses(state){
       if(index<0)continue;
       const cents=allocation(tx,g).share;
       const self=state.members[0].id;
-      rows.push({id:g.id+'/'+tx.id,groupId:g.id,type:'expense',date:tx.date,title:tx.title,
+      rows.push({id:g.id+'/'+tx.id,groupId:g.id,type:tx.type||'expense',date:tx.date,title:tx.title,
         amount:cents/100,paidById:self,splitMode:'equal',participants:[self],splitValues:{},
-        notes:spaceName(g),groupTotal:tx.cents/100,groupPayer:memberName(g,tx.payer)});
+        notes:spaceName(g),groupTotal:tx.cents/100,groupPayer:payerName(g,tx.payer)});
     }
   }
   return {...state,transactions:[...state.transactions,...rows]};
@@ -333,6 +456,25 @@ function panel() {
   if(!account) body.append(button('Continuar con Google',async()=>{await login();panel();}));
   const list=el('div');list.id='group-list';body.append(list);listGroups(list);
   if(account) {
+    const contacts=new Map();
+    const linked=new Set(groups.filter(g=>g.kind==='single').flatMap(g=>g.members));
+    for(const source of groups.filter(g=>g.kind==='group')){
+      for(const person of source.members)if(person!==email() && !linked.has(person))contacts.set(person,source);
+    }
+    if(contacts.size){
+      const choice=el('select','','select');
+      for(const [person,source] of contacts)choice.add(new Option(memberName(source,person)+' · '+source.name,person));
+      field(body,'Personas de mis grupos',choice);
+      body.append(button('Agregar a mis personas',async()=>{
+        requireAccount();const person=choice.value,source=contacts.get(person);
+        const existing=groups.find(g=>g.kind==='single'&&g.members.includes(person));
+        if(existing){detail(existing.id);return;}
+        const data=draftGroup(memberName(source,person),'single');
+        data.members.push(person);data.sourceGroup=source.id;
+        const ref=sdk.doc(sdk.collection(sdk.db,'expenseGroups'));
+        await sdk.setDoc(ref,data);if(!groups.some(g=>g.id===ref.id))groups.push({...data,id:ref.id});detail(ref.id);
+      }));
+    }
     for(const kind of ['single','group']){
       const name=input(body,kind==='single'?'Nombre de la persona':'Nombre del grupo');
       body.append(button(kind==='single'?'Agregar persona':'Crear grupo',async()=>{
@@ -351,13 +493,13 @@ function detail(id) {
   if(!g){panel();return;}
   const body=modal(spaceName(g));body.classList.add('shared-space');body.dataset.group=id;
   const people=el('div','','space-members');
-  for(const address of g.members)people.append(el('span',memberName(g,address),'member-chip'));
-  body.append(people);
+  for(const [i,address] of g.members.entries())people.append(el('span',memberName(g,address)+(i===0?' · Propietario':' · Integrante'),'member-chip'));
+  body.append(people,button('División por mes',()=>splitSettings(g,Equilibra.newMovementDate().slice(0,7))));
   if(g.owner===account.uid && !(g.kind==='single' && g.members.length===2)){
     const options=el('div','','invite-actions');inviteBox(options,g);body.append(options);
   }
   body.append(button(g.kind==='group'?'Agregar gasto al grupo':'Agregar gasto con esta persona',()=>{
-    Equilibra.UI.openTransactionModal({defaultDate:Equilibra.newMovementDate()});const select=$('expense-dest');const scope=$('expense-scope');scope.value=g.kind==='single'?'person':'group';scope.dispatchEvent(new Event('change'));select.value=id;select.dispatchEvent(new Event('change'));
+    Equilibra.UI.openTransactionModal({defaultDate:Equilibra.newMovementDate(),groupId:id});
   }));
   const ledger=el('section');body.append(ledger);
   syncLedgers();
@@ -374,12 +516,15 @@ function detail(id) {
       box.classList.add('expense-tile');
       const participants=x.openSplit && !x.settled ? g.members : x.participants;
       const {count:n,share,percent}=allocation(x,g);
-      box.append(el('strong',x.title),el('p',x.date+' · '+money(x.cents)+' · Pagó '+memberName(g,x.payer)),el('p',n===1 && x.openSplit && !x.settled ? 'División pendiente de aceptación' : 'Tu parte ('+Number(percent.toFixed(2))+'%): '+money(share)+' · '+(x.settled?'Liquidado':'Pendiente')));
+      box.append(el('strong',x.title),el('p',x.date+' · '+money(x.cents)+(x.type==='income'?' · Recibió ':' · Pagó ')+payerName(g,x.payer)),el('p',n===1 && x.openSplit && !x.settled ? 'División pendiente de aceptación' : 'Tu parte ('+Number(percent.toFixed(2))+'%): '+money(share)+' · '+(x.settled?'Liquidado':'Pendiente')));
+      if(x.type==='income')box.prepend(el('small','Ingreso'));
+      if(x.method || x.category || x.note)box.append(el('p',[x.category,x.method,x.note].filter(Boolean).join(' · ')));
+      if(x.author===account.uid || g.owner===account.uid)box.append(button('Editar o eliminar',()=>editShared(g,x)));
       const receipt = localStorage.getItem('amichas.receipt.'+account.uid+'.'+x.id);
       if(receipt?.startsWith('data:image/jpeg;base64,')) box.append(button('Ver comprobante',()=>{
         const img=el('img');img.src=receipt;img.alt='Comprobante del gasto';img.style.maxWidth='100%';box.append(img);
       }));
-      if(!x.settled && n>1 && x.payer===email())box.append(button('Marcar como liquidado',async()=>{
+      if(!x.settled && n>1 && (x.payer===email() || x.payer==='joint' && x.author===account.uid))box.append(button('Marcar como liquidado',async()=>{
         if(!confirm('¿Confirmas que recibiste todos los pagos de este gasto?'))return;
         const batch=sdk.writeBatch(sdk.db);batch.update(sdk.doc(groupRef(id),'expenses',x.id),x.openSplit ? {settled:true,participants:g.members} : {settled:true});batch.update(groupRef(id),{activity:crypto.randomUUID()});await batch.commit();
       }));
@@ -390,7 +535,7 @@ function detail(id) {
   document.addEventListener('shared-ledger-change',renderHistory);
   stopExpenses=()=>document.removeEventListener('shared-ledger-change',renderHistory);
 }
-function form(formNode, existing) {
+function form(formNode, existing, presetId) {
   if(existing)return;
   const root=$('group-destination'), mode=el('select','','select');mode.id='expense-dest';
   const scope=el('select','','select');scope.id='expense-scope';
@@ -406,6 +551,7 @@ function form(formNode, existing) {
     mode.parentNode.hidden=!scope.value;targetLabel.textContent=scope.value==='person'?'Persona':'Grupo';
     if(!scope.value){mode.add(new Option('Personal',''));return;}
     const direct=scope.value==='person', spaces=groups.filter(g=>g.kind===(direct?'single':'group'));
+    if(direct)mode.add(new Option('Selecciona una persona','choose'));
     for(const g of spaces)mode.add(new Option(spaceName(g),g.id));
     if(direct){
       const known=new Set(spaces.flatMap(g=>g.members));
@@ -421,28 +567,35 @@ function form(formNode, existing) {
   scope.onchange=()=>{options();render();};
   function render() {
     const value=mode.value; extras.replaceChildren(); name=payer=null;
-    root.hidden=kind!=='expense';
+    root.hidden=kind==='settlement';
     if(kind==='expense') {
       $('tx-split-panel').style.display=value?'none':'';
       $('tx-paidby').closest('.form-group').hidden=!!value;
-    } else $('tx-paidby').closest('.form-group').hidden=false;
-    if(kind!=='expense' || !value)return;
+    } else $('tx-paidby').closest('.form-group').hidden=kind==='income' && !!value;
+    if(kind==='settlement' || !value)return;
     if(!account) {extras.append(button('Iniciar sesión con Google',async()=>{await login();render();}));return;}
+    if(value==='choose')return;
     if(value==='new'||value==='person')name=input(extras,value==='new'?'Nombre del grupo':'Nombre de la persona');
     const g=groups.find(g=>g.id===value);
-    payer=el('select','','select');field(extras,'Pagado por',payer);
+    payer=el('select','','select');field(extras,kind==='income'?'Quién recibió':'Quién pagó',payer);
     function payers(){
       const previous=payer.value;let members=g?.members || [email()];
       payer.replaceChildren(...members.map(m=>new Option(memberName(g,m),m)));if(members.includes(previous))payer.value=previous;
     }
     const relative=relatives.get(value);
     payers();if(relative)payer.add(new Option(memberName(relative.g,relative.address),relative.address));
+    if(kind==='expense')payer.add(new Option('Compartido según la división','joint'));
+    payer.value=email();
     const labels=(g?.members || [email()]).map(m=>memberName(g,m));if(labels.length===1)labels.push(relative?memberName(relative.g,relative.address):'Primera persona invitada');
-    readWeights=splitEditor(extras,labels);
+    readWeights=splitEditor(extras,labels,defaultSplit(g,$('tx-date').value.slice(0,7)));
     if(labels.length===2 && !relative && (!g || g.members.length===1))extras.append(el('small','El porcentaje reservado se asignará a quien acepte primero.'));
   }
-  options();mode.onchange=render;
-  const refresh=()=>{if(!formNode.isConnected){document.removeEventListener('amichas-groups',refresh);return;}options();if(!payer)render();};
+  presetId ||= groups.find(item=>item.id===store.getState().settings.defaultSpace)?.id;
+  if(presetId)scope.value=groups.find(g=>g.id===presetId)?.kind==='single'?'person':'group';
+  options();if(presetId)mode.value=presetId;mode.onchange=render;
+  $('tx-date').addEventListener('change',()=>{if(mode.value)render();});
+  let renderedMembers=JSON.stringify(groups.find(g=>g.id===mode.value)?.members||[]);
+  const refresh=()=>{if(!formNode.isConnected){document.removeEventListener('amichas-groups',refresh);return;}const before=mode.value;options();const members=JSON.stringify(groups.find(g=>g.id===mode.value)?.members||[]);if(!payer || mode.value!==before || members!==renderedMembers)render();renderedMembers=members;};
   document.addEventListener('amichas-groups',refresh);
   return {set type(v){kind=v;queueMicrotask(render);},active:()=>!!mode.value,
     async save(x){
@@ -452,7 +605,7 @@ function form(formNode, existing) {
         g=relative?draftGroup(memberName(relative.g,relative.address),'single'):draftGroup(name.value,value==='person'?'single':'group');
         if(relative){g.members.push(relative.address);g.sourceGroup=relative.g.id;}
       }
-      if(!g)throw Error('Selecciona un grupo disponible.');
+      if(!g)throw Error('Selecciona una persona o grupo disponible.');
       const group=create?(groupDraftId ||= sdk.doc(sdk.collection(sdk.db,'expenseGroups'))):groupRef(g.id);
       const doc=sdk.doc(sdk.collection(group,'expenses'),expenseId ||= crypto.randomUUID());
       const cents=Math.round(x.amount*100);
@@ -460,7 +613,7 @@ function form(formNode, existing) {
       const weights=readWeights();if(weights && weights.length!==Math.max(2,g.members.length))throw Error('Cambió la lista de integrantes. Vuelve a elegir el destino.');
       const batch=sdk.writeBatch(sdk.db);
       if(create)batch.set(group,g);else batch.update(group,{activity:crypto.randomUUID()});
-      batch.set(doc,{title:x.title,date:x.date,cents,payer:payer.value,participants:g.members,openSplit:!weights || g.members.length===1,...(weights?{weights}:{}),settled:false,author:account.uid});
+      batch.set(doc,{type:kind,method:x.method,category:x.category,note:x.note,title:x.title,date:x.date,cents,payer:payer.value,participants:g.members,openSplit:!weights || g.members.length===1,...(weights?{weights}:{}),settled:false,author:account.uid});
       await batch.commit();
       if(x.receipt)try{localStorage.setItem('amichas.receipt.'+account.uid+'.'+doc.id,x.receipt);}catch{toast('Gasto guardado. No hay espacio local para el comprobante.');}
       if(create && !groups.some(item=>item.id===group.id)) groups.push({...g,id:group.id});
@@ -483,7 +636,14 @@ async function reset() {
   }
   store.resetToEmpty();if(account){clearTimeout(timer);await syncBackup(store.getState());}onListChanged();toast('Tus datos personales se restablecieron.');
 }
-window.Groups={monthlyGroups,editProfile,withSharedExpenses,panel,form,reset,detail,ownsPersonalData:uid=>backupReady && !!uid && account?.uid===uid,stopDetail:()=>stopExpenses?.()};
+function reconnectLedgers(){
+  if(!account || !ready)return;
+  for(const entry of ledgers.values())entry.stop();
+  ledgers.clear();syncLedgers();
+}
+window.addEventListener('online',reconnectLedgers);
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')reconnectLedgers();});
+window.Groups={monthReport,monthlyGroups,editProfile,withSharedExpenses,panel,form,reset,detail,ownsPersonalData:uid=>backupReady && !!uid && account?.uid===uid,stopDetail:()=>stopExpenses?.()};
 $('groups-open').onclick=panel;
 renderProfile();invitation();window.addEventListener('hashchange',invitation);
 backend().then(s=>{sdk=s;s.onAuthStateChanged(s.auth,u=>session(u).catch(e=>setStatus('Conexión pendiente. '+e.message)));}).catch(()=>setStatus('Modo local. Conéctate para respaldar y compartir.'));

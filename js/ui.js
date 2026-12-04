@@ -90,7 +90,7 @@
   }
 
   function buildTxRowHTML(tx, maps, fmt) {
-    if(tx.groupId) return `<button type="button" class="tx-item" data-action="view-group" data-id="${escapeHTML(tx.groupId)}"><span class="tx-main"><strong class="tx-title">${escapeHTML(tx.title)}</strong><span class="tx-meta">${escapeHTML(tx.notes)} · Pagó ${escapeHTML(tx.groupPayer)}</span></span><span class="tx-right"><strong class="tx-amount">${escapeHTML(fmt(tx.amount))}</strong><span class="tx-sub-amount">Tu parte de ${escapeHTML(fmt(tx.groupTotal))}</span></span></button>`;
+    if(tx.groupId) return `<button type="button" class="tx-item" data-action="view-group" data-id="${escapeHTML(tx.groupId)}"><span class="tx-main"><strong class="tx-title">${escapeHTML(tx.title)}</strong><span class="tx-meta">${escapeHTML(tx.notes)} · ${tx.type==="income"?"Recibió":"Pagó"} ${escapeHTML(tx.groupPayer)}</span></span><span class="tx-right"><strong class="tx-amount">${escapeHTML(fmt(tx.amount))}</strong><span class="tx-sub-amount">Tu parte de ${escapeHTML(fmt(tx.groupTotal))}</span></span></button>`;
     const paidBy = maps.members[tx.paidById];
     const pm = maps.pms[tx.paymentMethodId];
 
@@ -214,7 +214,7 @@
           <small>${escapeHTML(formatMonthLabel(ym))} · ${group.monthCount} movimientos</small>${amounts(group.monthTotal,group.monthShare)}`;
         return `<button type="button" class="group-overview" data-action="view-group" data-id="${escapeHTML(group.id)}"><strong>${escapeHTML(group.name)}</strong>${figures}</button>`;
       }).join('');
-      const sharedMonth=summary.monthTxs.reduce((sum,tx)=>sum+(tx.groupId?tx.amount:0),0);
+      const sharedMonth=summary.monthTxs.reduce((sum,tx)=>sum+(tx.groupId&&tx.type==='expense'?tx.amount:0),0);
       // Settlement hero rows
       let settlementHTML = '';
       if (summary.balances.isSettled) {
@@ -336,7 +336,7 @@
         </div>
 
         <div class="dashboard-grid">
-          <section class="card"><div class="card-header"><h2 class="card-title">Mis grupos</h2><button class="btn btn-secondary btn-sm" data-action="share-expenses">Administrar</button></div><div class="group-overview-grid">${groupCards || '<p>Todavía no tienes grupos.</p>'}</div></section>
+          <section id="monthly-shared-report"></section><section class="card"><div class="card-header"><h2 class="card-title">Mis grupos</h2><button class="btn btn-secondary btn-sm" data-action="share-expenses">Administrar</button></div><div class="group-overview-grid">${groupCards || '<p>Todavía no tienes grupos.</p>'}</div></section>
           <div class="card hero-card">
             <div class="hero-top">
               <span class="hero-badge">⚖️ Balance del hogar</span>
@@ -419,6 +419,7 @@
           </div>
         </div>
       `;
+      window.Groups?.monthReport(document.getElementById('monthly-shared-report'),ym);
     },
 
     /* ------------------------- VIEW: MOVIMIENTOS ------------------------- */
@@ -910,7 +911,7 @@
               <div class="card-header">
                 <h2 class="card-title">🏠 Preferencias del hogar</h2>
               </div>
-              <div class="settings-list"><button type="button" class="btn btn-secondary" data-action="edit-profile">Editar mi nombre y foto</button>
+              <div class="settings-list"><button type="button" class="btn btn-secondary" data-action="edit-profile">Editar mi nombre y foto</button><button class="btn btn-secondary" data-action="share-expenses">Personas, grupos y división del mes</button>
                 <div class="form-group">
                   <label class="form-label" for="set-household-name">Nombre del hogar</label>
                   <input id="set-household-name" class="input" value="${escapeHTML(state.settings.householdName)}" />
@@ -1174,7 +1175,7 @@
       this.openModal(html);
 
       const form = document.getElementById('tx-form');
-      const destination = window.Groups?.form(form, existing);
+      const destination = window.Groups?.form(form, existing, options.groupId);
       const amountInp = document.getElementById('tx-amount');
       const titleInp = document.getElementById('tx-title');
       const dateInp = document.getElementById('tx-date');
@@ -1451,12 +1452,12 @@
           toast('Ingresa un monto mayor a 0');
           return;
         }
-        if (txType === 'expense' && destination?.active()) {
+        if (txType !== 'settlement' && destination?.active()) {
           const submit = document.querySelector('[form="tx-form"][type="submit"]');
           if (submit.disabled) return;
           submit.disabled = true;
           try {
-            const groupId = await destination.save({title:titleInp.value.trim(), amount, date:dateInp.value, receipt:receiptData});
+            const groupId = await destination.save({title:titleInp.value.trim(), amount, date:dateInp.value, receipt:receiptData,method:document.getElementById('tx-pm').selectedOptions[0]?.textContent||'',category:catSelect.selectedOptions[0]?.textContent||'',note:document.getElementById('tx-notes').value.trim()});
             this.closeModal();
             window.Groups.detail(groupId);
           } catch (error) { toast(error.message); }

@@ -48,7 +48,25 @@ service cloud.firestore {
         || (resource.data.owner == request.auth.uid
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['inviteToken'])
           && request.resource.data.inviteToken is string && request.resource.data.inviteToken.size() == 36));
+      allow update: if member(resource.data) && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['monthlySplits'])
+        && request.resource.data.monthlySplits is map;
       match /expenses/{expenseId} {
+        function validPayer(data) {
+          return data.payer in data.participants || (data.payer == 'joint' && data.get('type','expense') == 'expense');
+        }
+        function canCorrect() {
+          let group = get(groupPath()).data;
+          return member(group) && (request.auth.uid == resource.data.author || request.auth.uid == group.owner);
+        }
+        allow delete: if canCorrect();
+        allow update: if canCorrect()
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['title','date','cents','type','payer','method','category','note','participants','weights','openSplit','version'])
+          && request.resource.data.cents is int && request.resource.data.cents > 0
+          && request.resource.data.type in ['income','expense']
+          && request.resource.data.title is string && request.resource.data.date is string
+          && request.resource.data.participants in [resource.data.participants,get(groupPath()).data.members]
+          && request.resource.data.version == resource.data.get('version',0)+1
+          && validPayer(request.resource.data);
         function groupPath() { return /databases/$(database)/documents/expenseGroups/$(groupId); }
         allow read: if member(get(groupPath()).data);
         allow create: if member(getAfter(groupPath()).data)
@@ -58,9 +76,9 @@ service cloud.firestore {
           && request.resource.data.title is string && request.resource.data.date is string
           && request.resource.data.settled == false
           && request.resource.data.participants == getAfter(groupPath()).data.members
-          && request.resource.data.payer in request.resource.data.participants;
+          && validPayer(request.resource.data);
         allow update: if member(get(groupPath()).data)
-          && resource.data.payer == request.auth.token.email.lower()
+          && (resource.data.payer == request.auth.token.email.lower() || resource.data.payer == 'joint' && request.auth.uid == resource.data.author)
           && !resource.data.settled
           && (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['settled']) && !resource.data.get('openSplit',false)
             || resource.data.get('openSplit',false) && get(groupPath()).data.members.size() > 1

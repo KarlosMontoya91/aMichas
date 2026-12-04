@@ -2585,3 +2585,6 @@ input[type="checkbox"]:focus-visible {
 .form-row{flex-wrap:wrap}.settings-list .form-row{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,155px),1fr))}
 .card-header,.hero-top{flex-wrap:wrap}.stat-badge-body{min-width:0}.stat-badge-label{white-space:normal}.hero-kpis{gap:.4rem}
 }
+
+.month-arc{width:min(240px,95%);aspect-ratio:2;margin:1rem auto;overflow:hidden;position:relative}.month-arc:before{content:"";position:absolute;inset:0 0 -100%;border-radius:50%;background:var(--arc);mask:radial-gradient(circle,transparent 57%,black 58%)}#monthly-shared-report:empty{display:none}
+.report-legend{border-inline-start:4px solid var(--member-color);padding-inline-start:.75rem}.report-legend p{margin:.5rem 0}
