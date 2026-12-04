@@ -1,4 +1,4 @@
-const CACHE_NAME = 'equilibra-v7';
+const CACHE_NAME = 'equilibra-v8';
 const ASSETS = [
   './',
   './index.html',

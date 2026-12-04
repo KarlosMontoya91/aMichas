@@ -900,7 +900,7 @@
               <div class="card-header">
                 <h2 class="card-title">🏠 Preferencias del hogar</h2>
               </div>
-              <div class="settings-list">
+              <div class="settings-list"><button type="button" class="btn btn-secondary" data-action="edit-profile">Editar mi nombre y foto</button>
                 <div class="form-group">
                   <label class="form-label" for="set-household-name">Nombre del hogar</label>
                   <input id="set-household-name" class="input" value="${escapeHTML(state.settings.householdName)}" />

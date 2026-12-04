@@ -99,6 +99,7 @@
         break;
       }
 
+      case 'edit-profile': window.Groups.editProfile(); break;
       case 'view-group': window.Groups.detail(target.dataset.id); break;
       case 'edit-tx':
         Equilibra.UI.openTransactionModal({ txId: target.dataset.id });

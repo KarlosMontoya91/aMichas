@@ -58,7 +58,7 @@ function inviteBox(root,g) {
   const url=new URL('./index.html',location.href);
   url.hash='invitar='+g.id+'.'+g.inviteToken;
   root.append(button('Copiar liga',async()=>{await navigator.clipboard.writeText(url.href);toast('Liga copiada');}));
-  const wa=el('a','Invitar por WhatsApp','btn btn-primary');
+  const wa=el('a','WhatsApp','btn share-wa');
   wa.href='https://wa.me/?text='+encodeURIComponent('Te invito a compartir gastos en aMichas. Abre la liga y acepta la invitación: '+url.href);
   wa.target='_blank';wa.rel='noopener noreferrer';root.append(wa);
   if(['localhost','127.0.0.1'].includes(url.hostname)) root.append(el('small','Esta liga local funciona en esta PC. Para invitar a otro celular, abre la app publicada y comparte desde ahí.'));
@@ -81,18 +81,76 @@ function invitation() {
   }));
   body.append(button('Ahora no',()=>{clear();Equilibra.UI.closeModal();}));
 }
+function shortName(address) {
+  const word = String(address || '').split('@')[0].split(/[._+\-\d\s]/)[0];
+  return word ? word.charAt(0).toUpperCase() + word.slice(1) : 'Integrante';
+}
+function myName() {
+  if (!account) return 'Invitado';
+  return store.getState().settings.profileName || account.displayName?.trim().split(/\s+/)[0] || shortName(account.email);
+}
+function memberName(g, address) {
+  return address === email() ? myName() : g?.aliases?.[address] || shortName(address);
+}
+function spaceName(g) {
+  const other = g.members.find(address => address !== email());
+  return g.kind === 'single' && other ? memberName(g,other) : g.name;
+}
+const publishing = new Set();
+async function publishNames() {
+  if (!backupReady || !account) return;
+  const address=email(), name=myName();
+  for (const group of groups) {
+    const key=group.id+address;
+    if (group.aliases?.[address]===name || publishing.has(key)) continue;
+    publishing.add(key);
+    try { await sdk.updateDoc(groupRef(group.id),new sdk.FieldPath('aliases',address),name); }
+    catch(error) { setStatus('Nombre compartido pendiente. '+error.message); }
+    finally { publishing.delete(key); }
+  }
+}
+function editProfile() {
+  if(!account){renderProfile();document.querySelector('[data-profile]').click();return;}
+  const body=modal('Editar perfil');
+  const name=input(body,'Nombre visible'); name.value=myName(); name.maxLength=40;
+  const photo=input(body,'Foto de perfil','file'); photo.accept='image/*';
+  const preview=el('img','','profile-preview');preview.alt='Vista previa de tu foto';
+  let selected=store.getState().settings.profilePhoto || '';
+  function display(){preview.hidden=!(selected || account.photoURL);if(!preview.hidden)preview.src=selected || account.photoURL;}
+  display();body.append(preview);
+  const save=button('Guardar perfil',async()=>{
+    const label=name.value.trim();if(!label || label.includes('@'))throw Error('Escribe un nombre de hasta 40 caracteres.');
+    store.updateSettings({profileName:label,profilePhoto:selected});renderProfile();await publishNames();Equilibra.UI.closeModal();toast('Perfil guardado');
+  });
+  let generation=0;
+  photo.onchange=async()=>{
+    const current=++generation, file=photo.files[0];if(!file)return;
+    save.disabled=true;
+    const url=URL.createObjectURL(file);
+    try{
+      const image=new Image();image.src=url;await image.decode();
+      const side=Math.min(image.naturalWidth,image.naturalHeight);
+      const canvas=document.createElement('canvas');canvas.width=canvas.height=160;
+      canvas.getContext('2d').drawImage(image,(image.naturalWidth-side)/2,(image.naturalHeight-side)/2,side,side,0,0,160,160);
+      if(current===generation){selected=canvas.toDataURL('image/jpeg',0.82);display();}
+    }catch{toast('Selecciona una imagen compatible.');}
+    finally{URL.revokeObjectURL(url);if(current===generation)save.disabled=false;}
+  };
+  body.append(save);
+}
 function renderProfile() {
   for(const node of document.querySelectorAll('[data-profile]')){
     node.replaceChildren();
-    const name=account?.displayName || account?.email || 'Invitado';
+    const name=myName();
     const avatar=el('span','','profile-avatar');
     avatar.innerHTML='<svg aria-hidden="true" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0116 0"/></svg>';
-    if(account?.photoURL){
-      const img=el('img');img.alt='';img.referrerPolicy='no-referrer';img.onerror=()=>img.remove();img.src=account.photoURL;avatar.append(img);
+    const photo=account && (store.getState().settings.profilePhoto || account.photoURL);
+    if(photo){
+      const img=el('img');img.alt='';img.referrerPolicy='no-referrer';img.onerror=()=>img.remove();img.src=photo;avatar.append(img);
     }
     const labels=el('span','','profile-labels');labels.append(el('strong',name),el('small',account?'Mi perfil':'Iniciar sesión'));
     node.append(avatar,labels);node.setAttribute('aria-label',name+' · '+(account?'Mi perfil':'Iniciar sesión'));
-    node.onclick=()=>{const body=modal('Mi perfil');body.append(el('strong',name),el('p',account?.email||'Guarda un respaldo de tus gastos y comparte un grupo con Google.'),button(account?'Cerrar sesión':'Continuar con Google',async()=>{
+    node.onclick=()=>{const body=modal('Mi perfil');body.append(el('strong',name),el('p',account?'Cuenta de Google':'Guarda un respaldo de tus gastos y comparte un grupo con Google.'),button(account?'Cerrar sesión':'Continuar con Google',async()=>{
       if(account){clearTimeout(timer);await syncBackup(store.getState());await sdk.signOut(sdk.auth);}else await login();
       if(!location.hash.startsWith('#invitar='))Equilibra.UI.closeModal();
     }));};
@@ -156,7 +214,7 @@ function withSharedExpenses(state){
       const self=state.members[0].id;
       rows.push({id:g.id+'/'+tx.id,groupId:g.id,type:'expense',date:tx.date,title:tx.title,
         amount:cents/100,paidById:self,splitMode:'equal',participants:[self],splitValues:{},
-        notes:g.name,groupTotal:tx.cents/100,groupPayer:tx.payer});
+        notes:spaceName(g),groupTotal:tx.cents/100,groupPayer:memberName(g,tx.payer)});
     }
   }
   return {...state,transactions:[...state.transactions,...rows]};
@@ -177,7 +235,7 @@ async function session(user) {
   const uid=user.uid;
   stopGroups=sdk.onSnapshot(sdk.query(sdk.collection(sdk.db,'expenseGroups'),sdk.where('members','array-contains',email())),snap=>{
     if(account?.uid!==uid)return;
-    groups=snap.docs.map(d=>({...d.data(),id:d.id})); ready=true; onListChanged();
+    groups=snap.docs.map(d=>({...d.data(),id:d.id})); ready=true; onListChanged();if(!snap.metadata.hasPendingWrites)publishNames();
     const showing=$('group-body')?.dataset.group; if(showing && $('app-modal').classList.contains('is-open')) detail(showing);
     const url=new URL(location.href), id=url.searchParams.get('grupo');
     if(id && !snap.metadata.fromCache) {
@@ -194,7 +252,7 @@ async function session(user) {
   }
   if(saved?.serialized && pending===null) store.importFullState(JSON.parse(saved.serialized));
   else if(!saved?.serialized && pending===null && guest && (guest.transactions.length || guest.recurring.length) && confirm('¿Guardar en esta cuenta los datos locales de invitado?')) store.importFullState(guest);
-  backupReady=true; onListChanged();
+  backupReady=true;renderProfile();onListChanged();publishNames();
   if(!saved?.serialized || pending!==null) await syncBackup(store.getState()); else setStatus('Respaldo cargado');
 }
 function modal(title) {
@@ -204,23 +262,27 @@ function modal(title) {
 }
 function listGroups(root) {
   root.replaceChildren();
-  for(const g of showGroups()) root.append(button(g.name,()=>detail(g.id)));
+  for(const g of showGroups()) root.append(button(spaceName(g),()=>detail(g.id)));
   if(!root.childElementCount) root.append(el('p',account?'Todavía no tienes grupos o gastos compartidos activos.':'Inicia sesión para crear o abrir grupos.'));
 }
 function draftGroup(name, kind) {
   if(!name.trim()) throw Error('Escribe un nombre para el grupo.');
-  return {name:name.trim(),members:[email()],inviteToken:crypto.randomUUID(),owner:account.uid,kind,currency:store.getState().settings.currency,activity:crypto.randomUUID()};
+  return {name:name.trim(),aliases:{[email()]:myName()},members:[email()],inviteToken:crypto.randomUUID(),owner:account.uid,kind,currency:store.getState().settings.currency,activity:crypto.randomUUID()};
 }
 function panel() {
   const body=modal('Grupos y gastos compartidos');
   if(!account) body.append(button('Continuar con Google',async()=>{await login();panel();}));
   const list=el('div');list.id='group-list';body.append(list);listGroups(list);
   if(account) {
-    const name=input(body,'Nombre del nuevo grupo');
-    body.append(button('Crear grupo',async()=>{
-      requireAccount(); const ref=sdk.doc(sdk.collection(sdk.db,'expenseGroups'));
-      await sdk.setDoc(ref,draftGroup(name.value,'group')); detail(ref.id);
-    }));
+    for(const kind of ['single','group']){
+      const name=input(body,kind==='single'?'Nombre de la persona':'Nombre del grupo');
+      body.append(button(kind==='single'?'Agregar persona':'Crear grupo',async()=>{
+        requireAccount();const ref=sdk.doc(sdk.collection(sdk.db,'expenseGroups'));
+        const data=draftGroup(name.value,kind);await sdk.setDoc(ref,data);
+        if(!groups.some(g=>g.id===ref.id))groups.push({...data,id:ref.id});
+        detail(ref.id);
+      }));
+    }
   }
   const summary=el('button','Copiar resumen del mes','btn btn-secondary btn-sm'); summary.dataset.action='copy-summary'; body.append(summary);
   if(localStorage.getItem('amichas.links.v1')) body.append(button('Administrar ligas anteriores',()=>window.openSharePanel()));
@@ -228,13 +290,14 @@ function panel() {
 function detail(id) {
   const g=groups.find(g=>g.id===id);
   if(!g){panel();return;}
-  const body=modal(g.name);
-  body.append(el('p',g.members.join(' · ')));
-  body.dataset.group=id;
-  if(g.owner===account.uid){
-    const options=el('details');options.append(el('summary','Invitar al grupo'));inviteBox(options,g);body.append(options);
+  const body=modal(spaceName(g));body.classList.add('shared-space');body.dataset.group=id;
+  const people=el('div','','space-members');
+  for(const address of g.members)people.append(el('span',memberName(g,address),'member-chip'));
+  body.append(people);
+  if(g.owner===account.uid && !(g.kind==='single' && g.members.length===2)){
+    const options=el('div','','invite-actions');inviteBox(options,g);body.append(options);
   }
-  if(g.kind==='group')body.append(button('Agregar gasto al grupo',()=>{
+  body.append(button(g.kind==='group'?'Agregar gasto al grupo':'Agregar gasto con esta persona',()=>{
     Equilibra.UI.openTransactionModal();const select=$('expense-dest');select.value=id;select.dispatchEvent(new Event('change'));
   }));
   const ledger=el('section');body.append(ledger);
@@ -244,9 +307,10 @@ function detail(id) {
     for(const d of snap.docs.sort((a,b)=>b.data().date.localeCompare(a.data().date))) {
       const x=d.data(), box=el('article','','card');
       const money=c=>new Intl.NumberFormat('es-MX',{style:'currency',currency:g.currency}).format(c/100);
+      box.classList.add('expense-tile');
       const participants=x.openSplit && !x.settled ? g.members : x.participants;
       const n=participants.length, i=participants.indexOf(email()), share=i<0?0:Math.floor(x.cents/n)+(i<x.cents%n?1:0);
-      box.append(el('strong',x.title),el('p',x.date+' · '+money(x.cents)+' · Pagó '+x.payer),el('p',n===1 && x.openSplit && !x.settled ? 'División pendiente de aceptación' : 'Tu parte: '+money(share)+' · '+(x.settled?'Liquidado':'Pendiente')));
+      box.append(el('strong',x.title),el('p',x.date+' · '+money(x.cents)+' · Pagó '+memberName(g,x.payer)),el('p',n===1 && x.openSplit && !x.settled ? 'División pendiente de aceptación' : 'Tu parte: '+money(share)+' · '+(x.settled?'Liquidado':'Pendiente')));
       const receipt = localStorage.getItem('amichas.receipt.'+account.uid+'.'+d.id);
       if(receipt?.startsWith('data:image/jpeg;base64,')) box.append(button('Ver comprobante',()=>{
         const img=el('img');img.src=receipt;img.alt='Comprobante del gasto';img.style.maxWidth='100%';box.append(img);
@@ -267,8 +331,12 @@ function form(formNode, existing) {
   let kind='expense', name, payer, groupDraftId, expenseId;
   function options() {
     const prev=mode.value;
-    mode.replaceChildren(new Option('Guardar en mis gastos',''),new Option('Con una persona','person'),new Option('Crear grupo de gastos','new'));
-    for(const g of showGroups().filter(g=>g.kind==='group'))mode.add(new Option(g.name,g.id));
+    mode.replaceChildren(new Option('Guardar en mis gastos',''),new Option('Agregar persona','person'),new Option('Crear grupo de gastos','new'));
+    for(const [kind,label] of [['single','Personas'],['group','Grupos']]){
+      const section=document.createElement('optgroup');section.label=label;
+      for(const g of showGroups().filter(item=>item.kind===kind))section.append(new Option(spaceName(g),g.id));
+      if(section.children.length)mode.append(section);
+    }
     if([...mode.options].some(o=>o.value===prev))mode.value=prev;
   }
   function render() {
@@ -280,12 +348,12 @@ function form(formNode, existing) {
     } else $('tx-paidby').closest('.form-group').hidden=false;
     if(!value)return;
     if(!account) {extras.append(button('Iniciar sesión con Google',async()=>{await login();render();}));return;}
-    if(value==='new')name=input(extras,'Nombre del grupo');
+    if(value==='new'||value==='person')name=input(extras,value==='new'?'Nombre del grupo':'Nombre de la persona');
     const g=groups.find(g=>g.id===value);
     payer=el('select','','select');field(extras,'Pagado por',payer);
     function payers(){
       const previous=payer.value;let members=g?.members || [email()];
-      payer.replaceChildren(...members.map(m=>new Option(m,m)));if(members.includes(previous))payer.value=previous;
+      payer.replaceChildren(...members.map(m=>new Option(memberName(g,m),m)));if(members.includes(previous))payer.value=previous;
     }
     payers();
     extras.append(el('small','Se divide en partes iguales entre quienes acepten la invitación, hasta liquidarlo. Los comprobantes permanecen en el dispositivo.'));
@@ -298,7 +366,7 @@ function form(formNode, existing) {
       requireAccount(); const value=mode.value;const create=value==='person'||value==='new';
       let g=groups.find(g=>g.id===value);
       if(create){
-        g=draftGroup(value==='person'?x.title:name.value,value==='person'?'single':'group');
+        g=draftGroup(name.value,value==='person'?'single':'group');
       }
       if(!g)throw Error('Selecciona un grupo disponible.');
       const group=create?(groupDraftId ||= sdk.doc(sdk.collection(sdk.db,'expenseGroups'))):groupRef(g.id);
@@ -330,7 +398,7 @@ async function reset() {
   }
   store.resetToEmpty();if(account){clearTimeout(timer);await syncBackup(store.getState());}onListChanged();toast('Tus datos personales se restablecieron.');
 }
-window.Groups={withSharedExpenses,panel,form,reset,detail,ownsPersonalData:uid=>backupReady && !!uid && account?.uid===uid,stopDetail:()=>stopExpenses?.()};
+window.Groups={editProfile,withSharedExpenses,panel,form,reset,detail,ownsPersonalData:uid=>backupReady && !!uid && account?.uid===uid,stopDetail:()=>stopExpenses?.()};
 $('groups-open').onclick=panel;
 renderProfile();invitation();window.addEventListener('hashchange',invitation);
 backend().then(s=>{sdk=s;s.onAuthStateChanged(s.auth,u=>session(u).catch(e=>setStatus('Conexión pendiente. '+e.message)));}).catch(()=>setStatus('Modo local. Conéctate para respaldar y compartir.'));

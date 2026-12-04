@@ -30,6 +30,11 @@ service cloud.firestore {
           && (before.kind == 'group' || after.members.size() == 2);
       }
       allow update: if acceptsInvite();
+      allow update: if member(resource.data)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['aliases'])
+        && request.resource.data.aliases.diff(resource.data.get('aliases', {})).affectedKeys().hasOnly([request.auth.token.email.lower()])
+        && request.resource.data.aliases[request.auth.token.email.lower()] is string
+        && request.resource.data.aliases[request.auth.token.email.lower()].size() <= 40;
       allow update: if member(resource.data) && (
         request.resource.data.diff(resource.data).affectedKeys().hasOnly(['activity'])
         || (resource.data.owner == request.auth.uid
@@ -39,7 +44,7 @@ service cloud.firestore {
         function groupPath() { return /databases/$(database)/documents/expenseGroups/$(groupId); }
         allow read: if member(get(groupPath()).data);
         allow create: if member(getAfter(groupPath()).data)
-          && (getAfter(groupPath()).data.kind == 'group' || !exists(groupPath()))
+          && getAfter(groupPath()).data.kind in ['group','single']
           && request.resource.data.author == request.auth.uid
           && request.resource.data.cents is int && request.resource.data.cents > 0
           && request.resource.data.title is string && request.resource.data.date is string
